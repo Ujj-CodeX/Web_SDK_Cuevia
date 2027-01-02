@@ -25,6 +25,12 @@ All notable changes to the Cuevia Universal Web SDK are recorded here. The packa
 - `DomMutationHandler` (`src/discovery/dom-mutation-handler.ts`): single observing `MutationObserver` per session, microtask-coalesced bounded pending roots (`maxPendingRoots = 200`) with `onOverflow`, subtree reconciliation, move/remove/exclusion/non-candidate cleanup, and abort-on-stop.
 - `CueviaRuntime`: `start()` attaches discovery and mutation observation (initial scan queued after observer attach), `capture.active` reflects actual attachment, `stop()`/consent withdrawal/`destroy()` tear down observers, scans and registry state, and `discoverTarget(target)` exposes deduplicated on-demand discovery.
 - Unit suite expanded from 191 to 221 tests across 14 files; Playwright smoke expectations updated for active discovery and expected observer sessions.
+- Module 01 / D06 verification.
+- Acceptance matrix tests (`tests/unit/acceptance.test.ts`) covering DOM-T01–DOM-T14 in jsdom.
+- Browser acceptance fixture and Chromium tests (`tests/browser/fixtures/acceptance.html`, `tests/browser/acceptance.spec.ts`).
+- Deterministic resource-budget tests (`tests/unit/resource-budgets.test.ts`) and jsdom benchmark harness (`tests/unit/benchmark.test.ts`).
+- Verification report (`docs/D06-verification-report.md`) with acceptance outcomes, measured benchmarks, limitations and contract gaps.
+- Unit suite expanded from 221 to 240 tests across 17 files; Playwright suite expanded to 7 tests (2 smoke + 5 acceptance).
 
 ## [0.1.0] - 2027-01-02
 

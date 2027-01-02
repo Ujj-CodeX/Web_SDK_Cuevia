@@ -1,14 +1,14 @@
 # Cuevia Universal Web SDK
 
-Framework-independent TypeScript SDK for Cuevia DOM Discovery. Phase D05 completes the DOM Discovery runtime: fail-closed consent, exclusion-first policy, bounded scanner, candidate selection and grouping, safe context extraction, live registry, coalesced mutation reconciliation, on-demand discovery and runtime lifecycle wiring.
+Framework-independent TypeScript SDK for Cuevia DOM Discovery. Module 01 (D01–D06) implements the complete DOM Discovery runtime: fail-closed consent, exclusion-first policy, bounded scanner, candidate selection and grouping, safe context extraction, live registry, coalesced mutation reconciliation, on-demand discovery, runtime lifecycle wiring and verification.
 
-> **D05 scope:** DOM Discovery is wired into `CueviaRuntime.start()/stop()`. While started with consent and `capture.enabled: true`, discovery attaches, `capture.active` is `true`, and a `MutationObserver` reconciles changed subtrees. Capture is still disabled by default, loading the SDK activates nothing, and transport, catalog matching, backend integration, anonymous identity and exposure intelligence are not implemented yet.
+> **Module 01 scope:** DOM Discovery is wired into `CueviaRuntime.start()/stop()`. While started with consent and `capture.enabled: true`, discovery attaches, `capture.active` is `true`, and a `MutationObserver` reconciles changed subtrees. Capture is still disabled by default, loading the SDK activates nothing, and transport, catalog matching, backend integration, anonymous identity and exposure intelligence remain outside Module 01.
 
 ## Status
 
 | Item                  | Value                                                                         |
 | --------------------- | ----------------------------------------------------------------------------- |
-| Phase                 | D05 — Mutation Handler, On-Demand Discovery and Runtime Wiring                |
+| Phase                 | D06 — Verification (Module 01 DOM Discovery complete)                         |
 | Package               | `@cuevia/web-sdk`                                                             |
 | SDK version           | `0.1.0`                                                                       |
 | Public event contract | `1.1` (unchanged; discovery emits no events)                                  |
@@ -16,7 +16,7 @@ Framework-independent TypeScript SDK for Cuevia DOM Discovery. Phase D05 complet
 | Browser global        | `Cuevia`                                                                      |
 | TypeScript            | strict, including `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess` |
 
-See [docs/D05-mutation-and-on-demand.md](docs/D05-mutation-and-on-demand.md) for the D05 mutation, on-demand and runtime wiring decisions, limitations and verification results. Earlier records: [docs/D04-live-registry.md](docs/D04-live-registry.md), [docs/D03-candidate-rules.md](docs/D03-candidate-rules.md), [docs/D02-policy-and-scanner.md](docs/D02-policy-and-scanner.md) and [docs/D01-architecture-and-preflight.md](docs/D01-architecture-and-preflight.md).
+See [docs/D06-verification-report.md](docs/D06-verification-report.md) for the D06 acceptance matrix (DOM-T01–DOM-T14), resource budgets, benchmark measurements, known limitations and completion summary. Phase records: [docs/D05-mutation-and-on-demand.md](docs/D05-mutation-and-on-demand.md), [docs/D04-live-registry.md](docs/D04-live-registry.md), [docs/D03-candidate-rules.md](docs/D03-candidate-rules.md), [docs/D02-policy-and-scanner.md](docs/D02-policy-and-scanner.md) and [docs/D01-architecture-and-preflight.md](docs/D01-architecture-and-preflight.md).
 
 ## Install
 
@@ -101,7 +101,7 @@ interface CueviaConfig {
 }
 ```
 
-Only the keys above are accepted. API keys, backend URLs, catalog settings, identity options and customer markup hooks are intentionally absent from D05.
+Only the keys above are accepted. API keys, backend URLs, catalog settings, identity options and customer markup hooks are intentionally absent from Module 01.
 
 ## Internal component boundaries
 
@@ -169,6 +169,8 @@ D05 wires the pipeline and mutation handler into `CueviaRuntime`: `start()` atta
 - On-demand discovery inspects only the target and a bounded ancestor chain (4 levels by default); it does not scan the target's subtree.
 - The initial scan runs asynchronously in the background after `start()`; there is no public completion promise and `capture.active` reflects attachment, not scan completion.
 - `parentCandidateId` is stored as supplied and not validated against currently registered records.
+- No public registry enumeration/subscription API exists yet; browser acceptance uses `discoverTarget()` plus side-effect probes. Downstream observation modules will need an approved read/notify surface.
+- Real-page benchmark calibration and Firefox/WebKit validation remain open; D06 benchmarks use synthetic jsdom fixtures and browser coverage is Chromium-only.
 
 ## Versioning
 
@@ -210,3 +212,5 @@ npm test              # unit + browser tests
 ```
 
 The browser smoke test loads the production IIFE in Chromium and proves that loading it creates no runtime and causes no network, observer, listener, storage or cookie activity. It then exercises default-disabled capture, consent gating, start/stop, withdrawal, destroy and re-bootstrap; starting discovery constructs the expected `MutationObserver` sessions (2 across the two starts) while keeping network, listener, storage and cookie counters at zero.
+
+The browser acceptance suite (`tests/browser/acceptance.spec.ts` with `tests/browser/fixtures/acceptance.html`) adds 5 Chromium tests covering consent gating, static discovery, dynamic rendering and recycling, SPA-style rendering/restart, on-demand concurrency/ambiguity and teardown observers. D06 adds deterministic resource-budget tests and a reproducible jsdom benchmark (`tests/unit/benchmark.test.ts`); see [docs/D06-verification-report.md](docs/D06-verification-report.md) for the acceptance matrix and measured numbers.
