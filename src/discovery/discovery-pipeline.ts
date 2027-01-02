@@ -1,16 +1,20 @@
+import { CueviaError } from "../core/errors";
 import { parentElementOf } from "../policy/exclusions";
 import type { PrivacyPolicy } from "../policy/privacy-policy";
 import type { CandidateGrouper, CandidateSelector } from "./candidate-selector";
 import type { StructuralContextExtractor } from "./context-extractor";
 import type { LiveElementRegistry } from "./registry";
 import type { DomScanner, ScanLimits, ScanRequest } from "./scanner";
-import type { Candidate, PageInstanceId, RuntimeElementId } from "./types";
+import type { Candidate, ElementRecord, PageInstanceId, RuntimeElementId } from "./types";
 
 /** Provisional discovery limits until D06 benchmarks real pages. */
 export const DEFAULT_DISCOVERY_LIMITS: ScanLimits = Object.freeze({
   maxElements: 2000,
   maxDepth: 32,
 });
+
+/** Provisional on-demand ancestor depth inspection bound until D06 benchmarks. */
+export const DEFAULT_ON_DEMAND_ANCESTRY_DEPTH = 4;
 
 export interface DiscoveryPipelineDependencies {
   readonly policy: PrivacyPolicy;
@@ -34,6 +38,13 @@ export interface DiscoveryResult {
   readonly registeredCount: number;
   readonly truncated: boolean;
   readonly aborted: boolean;
+}
+
+export interface OnDemandDiscoveryRequest {
+  readonly target: Element;
+  readonly pageInstanceId: PageInstanceId;
+  readonly maxAncestryDepth?: number;
+  readonly signal?: AbortSignal;
 }
 
 function createResult(
@@ -112,40 +123,11 @@ export class DiscoveryPipeline {
         truncated = true;
       }
 
-      const candidates = this.selector.select(batch.elements);
-      candidateCount += candidates.length;
-      const grouped = this.grouper.group(candidates);
-
-      for (const entry of grouped) {
-        if (signal?.aborted) {
-          aborted = true;
-          break;
-        }
-
-        const context = this.contextExtractor.extract({
-          candidate: entry.candidate,
-          policy: this.policy,
-        });
-        if (context === null) {
-          continue;
-        }
-
-        const parentCandidateId = this.resolveParentId(
-          entry.candidate.element,
-          entry.parent,
-          pageInstanceId,
-        );
-
-        this.registry.discover(entry.candidate.element, {
-          pageInstanceId,
-          candidateKind: context.candidateKind,
-          parentCandidateId,
-          referenceHint: context.referenceHint,
-        });
-        registeredCount += 1;
-      }
-
-      if (aborted) {
+      const registered = this.registerElements(batch.elements, pageInstanceId, signal);
+      candidateCount += registered.candidateCount;
+      registeredCount += registered.registeredCount;
+      if (registered.aborted) {
+        aborted = true;
         break;
       }
     }
@@ -155,6 +137,113 @@ export class DiscoveryPipeline {
     }
 
     return createResult(scannedElements, candidateCount, registeredCount, truncated, aborted);
+  }
+
+  /**
+   * On-demand discovery for a permitted interaction target.
+   *
+   * Returns the existing record when registered; otherwise inspects the target
+   * and a bounded ancestor chain (no subtree scan) and registers any permitted
+   * candidates along it. Returns the target record only when the target itself
+   * becomes a registered candidate.
+   */
+  discoverTarget(request: OnDemandDiscoveryRequest): Promise<ElementRecord | null> {
+    return Promise.resolve(this.discoverTargetNow(request));
+  }
+
+  private discoverTargetNow(request: OnDemandDiscoveryRequest): ElementRecord | null {
+    const { target, pageInstanceId, signal } = request;
+    if (signal?.aborted) {
+      return null;
+    }
+    if (!this.policy.isCaptureAllowed().allowed) {
+      return null;
+    }
+    if (!target.isConnected) {
+      return null;
+    }
+
+    const existing = this.registry.lookup(target);
+    if (existing !== null && existing.pageInstanceId === pageInstanceId) {
+      return existing;
+    }
+
+    const maxAncestryDepth = request.maxAncestryDepth ?? DEFAULT_ON_DEMAND_ANCESTRY_DEPTH;
+    if (!Number.isInteger(maxAncestryDepth) || maxAncestryDepth < 0) {
+      throw new CueviaError(
+        "INVALID_CONFIG",
+        "On-demand ancestry depth must be a non-negative integer.",
+      );
+    }
+
+    const chain: Element[] = [];
+    let current: Element | null = target;
+    let level = 0;
+    while (current !== null && level <= maxAncestryDepth) {
+      chain.push(current);
+      current = parentElementOf(current);
+      level += 1;
+    }
+    chain.reverse();
+
+    const result = this.registerElements(chain, pageInstanceId, signal);
+    if (result.aborted) {
+      return null;
+    }
+    return this.registry.lookup(target);
+  }
+
+  private registerElements(
+    elements: readonly Element[],
+    pageInstanceId: PageInstanceId,
+    signal: AbortSignal | undefined,
+  ): {
+    readonly candidateCount: number;
+    readonly registeredCount: number;
+    readonly aborted: boolean;
+  } {
+    if (signal?.aborted) {
+      return { candidateCount: 0, registeredCount: 0, aborted: true };
+    }
+
+    const candidates = this.selector.select(elements);
+    const grouped = this.grouper.group(candidates);
+    let registeredCount = 0;
+    let aborted = false;
+
+    for (const entry of grouped) {
+      if (signal?.aborted) {
+        aborted = true;
+        break;
+      }
+
+      const context = this.contextExtractor.extract({
+        candidate: entry.candidate,
+        policy: this.policy,
+      });
+      if (context === null) {
+        continue;
+      }
+
+      const parentCandidateId = this.resolveParentId(
+        entry.candidate.element,
+        entry.parent,
+        pageInstanceId,
+      );
+
+      this.registry.discover(entry.candidate.element, {
+        pageInstanceId,
+        candidateKind: context.candidateKind,
+        parentCandidateId,
+        referenceHint: context.referenceHint,
+      });
+      registeredCount += 1;
+    }
+
+    if (signal?.aborted) {
+      aborted = true;
+    }
+    return { candidateCount: candidates.length, registeredCount, aborted };
   }
 
   private resolveParentId(

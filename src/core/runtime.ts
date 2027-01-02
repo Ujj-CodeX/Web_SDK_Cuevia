@@ -3,6 +3,14 @@ import {
   type CueviaConfig,
   type ResolvedCueviaConfig,
 } from "../config/config";
+import { DiscoveryPipeline } from "../discovery/discovery-pipeline";
+import { BoundedDomScanner } from "../discovery/dom-scanner";
+import { DomMutationHandler } from "../discovery/dom-mutation-handler";
+import { LiveDomRegistry } from "../discovery/live-registry";
+import { StructuralCandidateGrouper } from "../discovery/structural-candidate-grouper";
+import { StructuralCandidateSelector } from "../discovery/structural-candidate-selector";
+import { SafeStructuralContextExtractor } from "../discovery/structural-context-extractor";
+import type { ElementRecord } from "../discovery/types";
 import {
   assertConsentStatus,
   CAPTURE_CONSENT_SCOPE,
@@ -15,8 +23,8 @@ import { EVENT_CONTRACT_VERSION, SDK_VERSION } from "../version";
 
 /**
  * Runtime lifecycle. `started` means the runtime lifecycle is active under a
- * valid configuration and consent grant. In D01 it attaches no scanner,
- * observer or transport, so capture itself remains inactive.
+ * valid configuration and consent grant; in `started` the discovery engine is
+ * attached and `capture.active` is true.
  */
 export type RuntimeState = "idle" | "started" | "stopped" | "destroyed";
 
@@ -35,22 +43,29 @@ export interface CueviaRuntimeStatus {
     /** Whether capture was explicitly opted into at bootstrap. */
     readonly enabled: boolean;
     readonly consent: ConsentState;
-    /** Configuration and consent would permit discovery once an engine exists. */
+    /** Configuration and consent would permit discovery once a runtime can start. */
     readonly eligible: boolean;
-    /**
-     * True only when discovery is actually attached. D01 attaches no discovery
-     * engine, so this is always false; D02+ may set it while started.
-     */
+    /** True only while the discovery engine is actually attached and running. */
     readonly active: boolean;
   };
 }
 
+interface DiscoverySession {
+  readonly pageInstanceId: string;
+  readonly abortController: AbortController;
+  readonly registry: LiveDomRegistry;
+  readonly pipeline: DiscoveryPipeline;
+  readonly mutationHandler: DomMutationHandler;
+  readonly inFlightLookups: WeakMap<Element, Promise<ElementRecord | null>>;
+}
+
 /**
- * Page-scoped SDK runtime foundation.
+ * Page-scoped SDK runtime.
  *
  * Construct through `bootstrap()` in application code. Loading the SDK does not
  * create a runtime, read the DOM, register listeners, observe mutations or
- * contact the network.
+ * contact the network. Discovery attaches only after an explicit `start()`
+ * with valid configuration, consent and a document.
  */
 export class CueviaRuntime {
   readonly config: ResolvedCueviaConfig;
@@ -61,6 +76,9 @@ export class CueviaRuntime {
   private onDestroyed: (() => void) | undefined;
   private readonly consentGate = new ConsentGate();
   private readonly policy: PrivacyPolicy;
+  private readonly registry = new LiveDomRegistry();
+  private discoverySession: DiscoverySession | null = null;
+  private pageCounter = 0;
   private currentState: RuntimeState = "idle";
 
   constructor(config: ResolvedCueviaConfig, document: Document | null, onDestroyed?: () => void) {
@@ -81,6 +99,7 @@ export class CueviaRuntime {
   getStatus(): CueviaRuntimeStatus {
     const consent = this.consent;
     const eligible = this.config.capture.enabled && this.policy.isCaptureAllowed().allowed;
+    const active = this.currentState === "started" && this.discoverySession !== null;
     return Object.freeze({
       state: this.currentState,
       sdkVersion: SDK_VERSION,
@@ -89,7 +108,7 @@ export class CueviaRuntime {
         enabled: this.config.capture.enabled,
         consent,
         eligible,
-        active: false,
+        active,
       }),
     });
   }
@@ -112,9 +131,9 @@ export class CueviaRuntime {
   }
 
   /**
-   * Enter the started lifecycle state once configuration, consent and a browser
-   * document are all present. Safe to call repeatedly; no handlers are attached
-   * twice. In D01 this deliberately performs no DOM discovery.
+   * Attach discovery and enter the started lifecycle once configuration,
+   * consent and a browser document are all present. Safe to call repeatedly;
+   * the discovery engine and mutation observer attach once.
    */
   start(): StartResult {
     if (this.currentState === "destroyed") {
@@ -133,19 +152,59 @@ export class CueviaRuntime {
     if (!this.document) {
       return { started: false, reason: "no_document" };
     }
+
+    const session = this.createSession(this.document);
+    this.discoverySession = session;
     this.currentState = "started";
     return { started: true, alreadyStarted: false };
   }
 
   /**
-   * Teardown boundary. D01 has no observers, queued work or registry to clear;
-   * D02+ must attach their cleanup here before the state becomes `stopped`.
-   * Stopped runtimes can be started again after valid consent.
+   * On-demand discovery for a permitted interaction target. Returns the
+   * registered record when the runtime is started and the target is a
+   * candidate; concurrent lookups for the same target share one operation and
+   * resolve to the same record.
+   */
+  discoverTarget(target: Element): Promise<ElementRecord | null> {
+    const session = this.discoverySession;
+    if (this.currentState !== "started" || session === null) {
+      return Promise.resolve(null);
+    }
+    const existing = session.inFlightLookups.get(target);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const lookup = session.pipeline
+      .discoverTarget({
+        target,
+        pageInstanceId: session.pageInstanceId,
+        signal: session.abortController.signal,
+      })
+      .then((record) => {
+        if (session.abortController.signal.aborted) {
+          return null;
+        }
+        return record;
+      })
+      .finally(() => {
+        session.inFlightLookups.delete(target);
+      });
+
+    session.inFlightLookups.set(target, lookup);
+    return lookup;
+  }
+
+  /**
+   * Teardown boundary: disconnect mutation observation, cancel queued and
+   * in-flight work, and clear the registry (notifying consumers). Stopped
+   * runtimes can be started again after valid consent.
    */
   stop(): void {
     if (this.currentState === "destroyed" || this.currentState === "stopped") {
       return;
     }
+    this.teardownSession();
     this.currentState = "stopped";
   }
 
@@ -165,6 +224,64 @@ export class CueviaRuntime {
     this.document = null;
     this.onDestroyed = undefined;
     notifyDestroyed?.();
+  }
+
+  private createSession(doc: Document): DiscoverySession {
+    this.pageCounter += 1;
+    const pageInstanceId = `page-${this.pageCounter}`;
+    const registry = this.registry;
+    const scanner = new BoundedDomScanner(this.policy);
+    const selector = new StructuralCandidateSelector(this.policy);
+    const grouper = new StructuralCandidateGrouper();
+    const contextExtractor = new SafeStructuralContextExtractor();
+    const pipeline = new DiscoveryPipeline({
+      policy: this.policy,
+      scanner,
+      selector,
+      grouper,
+      contextExtractor,
+      registry,
+    });
+    const mutationHandler = new DomMutationHandler({
+      pipeline,
+      registry,
+      policy: this.policy,
+      selector,
+      pageInstanceId,
+    });
+    const abortController = new AbortController();
+    const session: DiscoverySession = {
+      pageInstanceId,
+      abortController,
+      registry,
+      pipeline,
+      mutationHandler,
+      inFlightLookups: new WeakMap(),
+    };
+
+    // Subscribe to mutations before starting the bounded initial scan so
+    // changes during the scan are queued and reconciled without duplicates.
+    mutationHandler.start(doc);
+    void pipeline
+      .discoverScope({
+        root: doc,
+        pageInstanceId,
+        signal: abortController.signal,
+      })
+      .catch(() => undefined);
+
+    return session;
+  }
+
+  private teardownSession(): void {
+    const session = this.discoverySession;
+    if (session === null) {
+      return;
+    }
+    this.discoverySession = null;
+    session.mutationHandler.stop();
+    session.abortController.abort();
+    session.registry.stop();
   }
 }
 

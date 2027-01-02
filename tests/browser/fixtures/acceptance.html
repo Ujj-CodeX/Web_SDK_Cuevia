@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cuevia Web SDK acceptance fixture</title>
+    <script src="/dist/cuevia.iife.min.js"></script>
+  </head>
+  <body>
+    <main id="page">
+      <article id="featured">
+        <a class="product-link" href="/products/headphones?ref=user@example.com">
+          <img id="product-image" alt="" />
+        </a>
+        <button id="buy-button" type="button">View Product</button>
+        <span class="plain-text">Plain text</span>
+      </article>
+      <section id="sensitive" data-cuevia-exclude="">
+        <button id="secret-button" type="button">Secret</button>
+      </section>
+      <form id="search-form">
+        <input id="email-input" type="email" value="secret@example.com" />
+        <button id="search-button" type="button">Search</button>
+      </form>
+      <div id="spa-root"></div>
+    </main>
+  </body>
+</html>

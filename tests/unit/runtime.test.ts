@@ -6,13 +6,28 @@ import { CueviaError } from "../../src/core/errors";
 import { createCueviaRuntime, type CueviaRuntime } from "../../src/core/runtime";
 import type { ConsentStatus } from "../../src/policy/consent";
 
+const createdRuntimes: CueviaRuntime[] = [];
+
 afterEach(() => {
+  for (const runtime of createdRuntimes) {
+    runtime.destroy();
+  }
+  createdRuntimes.length = 0;
   vi.unstubAllGlobals();
   getRuntime()?.destroy();
+  document.body.replaceChildren();
 });
 
 function createRuntime(config?: CueviaConfig): CueviaRuntime {
-  return createCueviaRuntime(config, document);
+  const runtime = createCueviaRuntime(config, document);
+  createdRuntimes.push(runtime);
+  return runtime;
+}
+
+async function flushAsyncWork(): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 function captureError(run: () => unknown): CueviaError {
@@ -130,14 +145,14 @@ describe("runtime lifecycle", () => {
     });
   });
 
-  it("starts only when capture is enabled and consent is granted, without activating discovery", () => {
+  it("starts and activates discovery when capture is enabled and consent is granted", () => {
     const runtime = createRuntime({ capture: { enabled: true } });
     runtime.setConsent("granted");
 
     expect(runtime.getStatus().capture.eligible).toBe(true);
     expect(runtime.start()).toEqual({ started: true, alreadyStarted: false });
     expect(runtime.state).toBe("started");
-    expect(runtime.getStatus().capture.active).toBe(false);
+    expect(runtime.getStatus().capture.active).toBe(true);
 
     expect(runtime.start()).toEqual({ started: true, alreadyStarted: true });
     expect(runtime.state).toBe("started");
@@ -222,5 +237,96 @@ describe("runtime lifecycle", () => {
 
     expect(Object.isFrozen(status)).toBe(true);
     expect(Object.isFrozen(status.capture)).toBe(true);
+  });
+});
+
+describe("runtime discovery wiring", () => {
+  it("discovers on demand while started and clears records on stop", async () => {
+    const button = document.createElement("button");
+    button.id = "buy";
+    document.body.append(button);
+    const runtime = createRuntime({ capture: { enabled: true } });
+    runtime.setConsent("granted");
+
+    expect(await runtime.discoverTarget(button)).toBeNull();
+
+    runtime.start();
+    const first = await runtime.discoverTarget(button);
+    expect(first).not.toBeNull();
+    expect(first?.referenceHint).toEqual({
+      source: "id",
+      value: "buy",
+      uncertainty: "validated",
+    });
+    await flushAsyncWork();
+    expect(await runtime.discoverTarget(button)).toBe(first);
+
+    runtime.stop();
+    expect(runtime.getStatus().capture.active).toBe(false);
+    expect(await runtime.discoverTarget(button)).toBeNull();
+
+    runtime.start();
+    const second = await runtime.discoverTarget(button);
+    expect(second?.runtimeElementId).not.toBe(first?.runtimeElementId);
+  });
+
+  it("returns null for non-candidate targets and non-started runtimes", async () => {
+    const wrapper = document.createElement("div");
+    document.body.append(wrapper);
+    const runtime = createRuntime({ capture: { enabled: true } });
+    runtime.setConsent("granted");
+
+    expect(await runtime.discoverTarget(wrapper)).toBeNull();
+
+    runtime.start();
+    expect(await runtime.discoverTarget(wrapper)).toBeNull();
+  });
+
+  it("deduplicates concurrent on-demand lookups for the same target", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const runtime = createRuntime({ capture: { enabled: true } });
+    runtime.setConsent("granted");
+    runtime.start();
+
+    const first = runtime.discoverTarget(button);
+    const second = runtime.discoverTarget(button);
+    expect(first).toBe(second);
+
+    const [firstRecord, secondRecord] = await Promise.all([first, second]);
+    expect(firstRecord).not.toBeNull();
+    expect(secondRecord).toBe(firstRecord);
+  });
+
+  it("registers an on-demand target before the initial scan completes", async () => {
+    const button = document.createElement("button");
+    button.id = "buy";
+    document.body.append(button);
+    const runtime = createRuntime({ capture: { enabled: true } });
+    runtime.setConsent("granted");
+    runtime.start();
+
+    const onDemand = await runtime.discoverTarget(button);
+    await flushAsyncWork();
+    const afterInitialScan = await runtime.discoverTarget(button);
+
+    expect(onDemand).not.toBeNull();
+    expect(afterInitialScan).toBe(onDemand);
+    expect(afterInitialScan?.presentationRevision).toBe(1);
+  });
+
+  it("tears down discovery when consent is withdrawn", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const runtime = createRuntime({ capture: { enabled: true } });
+    runtime.setConsent("granted");
+    runtime.start();
+    expect(await runtime.discoverTarget(button)).not.toBeNull();
+
+    runtime.setConsent("withdrawn");
+
+    expect(runtime.state).toBe("stopped");
+    expect(runtime.getStatus().capture.active).toBe(false);
+    expect(await runtime.discoverTarget(button)).toBeNull();
   });
 });

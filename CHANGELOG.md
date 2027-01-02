@@ -20,6 +20,11 @@ All notable changes to the Cuevia Universal Web SDK are recorded here. The packa
 - Module 01 / D04 live element registry.
 - `LiveDomRegistry` (`src/discovery/live-registry.ts`): opaque monotonic runtime IDs, frozen records without live DOM nodes, WeakMap node lookup, `discover` register/update with `presentationRevision` on context changes, page-instance replacement, `lookup`, `subscribe` / unsubscribe, `resetPage`, `stop`, bounded `maxEntries` with oldest-entry eviction, observer error isolation and implementation-level `remove(target)`.
 - Unit suite expanded from 170 to 191 tests across 12 files.
+- Module 01 / D05 mutation handling, on-demand discovery and runtime wiring.
+- `DiscoveryPipeline` (`src/discovery/discovery-pipeline.ts`): scanner → selector → grouper → context extractor → registry composition, streamed batches, cross-batch parent resolution, `discoverTarget()` bounded ancestry on-demand discovery, and provisional default limits.
+- `DomMutationHandler` (`src/discovery/dom-mutation-handler.ts`): single observing `MutationObserver` per session, microtask-coalesced bounded pending roots (`maxPendingRoots = 200`) with `onOverflow`, subtree reconciliation, move/remove/exclusion/non-candidate cleanup, and abort-on-stop.
+- `CueviaRuntime`: `start()` attaches discovery and mutation observation (initial scan queued after observer attach), `capture.active` reflects actual attachment, `stop()`/consent withdrawal/`destroy()` tear down observers, scans and registry state, and `discoverTarget(target)` exposes deduplicated on-demand discovery.
+- Unit suite expanded from 191 to 221 tests across 14 files; Playwright smoke expectations updated for active discovery and expected observer sessions.
 
 ## [0.1.0] - 2027-01-02
 

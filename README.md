@@ -1,14 +1,14 @@
 # Cuevia Universal Web SDK
 
-Framework-independent TypeScript SDK for Cuevia DOM Discovery. Phase D04 provides the runtime foundation, fail-closed consent boundary, exclusion-first privacy policy, bounded DOM scanner, structural candidate selection and grouping, allowlisted context extraction with safe reference hints, and a bounded live element registry.
+Framework-independent TypeScript SDK for Cuevia DOM Discovery. Phase D05 completes the DOM Discovery runtime: fail-closed consent, exclusion-first policy, bounded scanner, candidate selection and grouping, safe context extraction, live registry, coalesced mutation reconciliation, on-demand discovery and runtime lifecycle wiring.
 
-> **D04 scope:** exclusion-first policy, bounded DOM scanner, structural candidate selection and grouping, allowlisted context extraction and live element registry are implemented as internal components. Mutation handling, on-demand discovery, runtime discovery wiring, transport, catalog matching, backend integration and anonymous identity are not implemented yet. Capture is disabled by default, `capture.active` remains `false`, and loading the SDK activates nothing.
+> **D05 scope:** DOM Discovery is wired into `CueviaRuntime.start()/stop()`. While started with consent and `capture.enabled: true`, discovery attaches, `capture.active` is `true`, and a `MutationObserver` reconciles changed subtrees. Capture is still disabled by default, loading the SDK activates nothing, and transport, catalog matching, backend integration, anonymous identity and exposure intelligence are not implemented yet.
 
 ## Status
 
 | Item                  | Value                                                                         |
 | --------------------- | ----------------------------------------------------------------------------- |
-| Phase                 | D04 — Live Element Registry                                                   |
+| Phase                 | D05 — Mutation Handler, On-Demand Discovery and Runtime Wiring                |
 | Package               | `@cuevia/web-sdk`                                                             |
 | SDK version           | `0.1.0`                                                                       |
 | Public event contract | `1.1` (unchanged; discovery emits no events)                                  |
@@ -16,7 +16,7 @@ Framework-independent TypeScript SDK for Cuevia DOM Discovery. Phase D04 provide
 | Browser global        | `Cuevia`                                                                      |
 | TypeScript            | strict, including `exactOptionalPropertyTypes` and `noUncheckedIndexedAccess` |
 
-See [docs/D04-live-registry.md](docs/D04-live-registry.md) for the D04 registry decisions, limitations and verification results. Earlier records: [docs/D03-candidate-rules.md](docs/D03-candidate-rules.md), [docs/D02-policy-and-scanner.md](docs/D02-policy-and-scanner.md) and [docs/D01-architecture-and-preflight.md](docs/D01-architecture-and-preflight.md).
+See [docs/D05-mutation-and-on-demand.md](docs/D05-mutation-and-on-demand.md) for the D05 mutation, on-demand and runtime wiring decisions, limitations and verification results. Earlier records: [docs/D04-live-registry.md](docs/D04-live-registry.md), [docs/D03-candidate-rules.md](docs/D03-candidate-rules.md), [docs/D02-policy-and-scanner.md](docs/D02-policy-and-scanner.md) and [docs/D01-architecture-and-preflight.md](docs/D01-architecture-and-preflight.md).
 
 ## Install
 
@@ -41,9 +41,10 @@ Browser script tag (the bundle writes only `window.Cuevia`; it does not start th
   runtime.start(); // { started: false, reason: "consent_required" }
 
   runtime.setConsent("granted");
-  runtime.start(); // D04: enters "started" lifecycle only; discovery is not runtime-wired yet
+  runtime.start(); // attaches discovery + mutation observer; capture.active is true
 
-  runtime.stop();
+  runtime.discoverTarget(document.querySelector("button")); // on-demand discovery
+  runtime.stop(); // disconnects observer, cancels work, clears registry
   runtime.destroy();
 </script>
 ```
@@ -54,8 +55,9 @@ Browser script tag (the bundle writes only `window.Cuevia`; it does not start th
 - **Capture off by default.** `capture.enabled` must be explicitly set to `true`. Omitted or `false` means `start()` always returns `capture_disabled`, even after consent is granted.
 - **Consent fails closed.** Unknown, denied, withdrawn and expired consent never allow discovery. Granting consent does not auto-start the runtime; the host must call `start()`.
 - **Withdrawal stops the runtime.** Setting consent to `denied`, `withdrawn` or `expired` stops a started runtime immediately. Starting again requires a new explicit grant and `start()`.
-- **No runtime discovery yet (D04).** Even when started, `getStatus().capture.active` is `false`. Scanner, selector, grouper, extractor and registry exist as policy-linked internal components but are not attached to the runtime; mutation handler, on-demand discovery and transport do not exist yet.
-- **Bounded registry state.** Registry records omit live DOM nodes, use opaque runtime-local IDs, and are held in a bounded enumerable index (`maxEntries`); explicit `remove()`, `resetPage()` and `stop()` clear records and notify `onRemoved`.
+- **Discovery only after explicit `start()`.** With `capture.enabled: true` and granted consent, `start()` attaches scanner, selector, grouper, extractor, registry and a `MutationObserver`, and `capture.active` becomes `true`. Loading the bundle and `bootstrap()` remain inert.
+- **Stop and withdrawal tear down completely.** `stop()`, non-granted consent, `destroy()` disconnect the observer, abort queued/in-flight scans and clear registry records with `onRemoved` notifications.
+- **Bounded registry and mutation state.** Registry records omit live DOM nodes, use opaque runtime-local IDs, and live in a bounded index (`maxEntries`). Mutation roots are coalesced with a bounded pending queue (`maxPendingRoots`, default 200); overflow is reported through `onOverflow` instead of silently dropping coverage.
 - **Consent is checked before DOM reads.** The policy and scanner consult consent before reading any element, and excluded subtrees are pruned before any phase rule runs.
 - **Exclusion-first content rules.** Scripts, styles, document plumbing, form value controls, hidden/inert/aria-hidden/editable elements and opted-out subtrees are never captured. Hosts can optionally mark a sensitive subtree with `data-cuevia-exclude` (presence is enough; descendants inherit exclusion; no customer HTML change is required otherwise).
 - **Configuration is immutable and strict.** Unknown keys and invalid types throw `CueviaError` with code `INVALID_CONFIG`. Re-bootstrapping a document with a different configuration throws `CONFIG_CONFLICT` instead of silently changing safety settings.
@@ -79,14 +81,15 @@ runtime.getStatus();
 // }
 
 runtime.setConsent("granted"); // "granted" | "denied" | "withdrawn" | "expired"
-runtime.start(); // StartResult
-runtime.stop(); // idempotent, restartable
+runtime.start(); // attaches discovery + observer; StartResult
+runtime.discoverTarget(target); // Promise<ElementRecord | null> — on-demand discovery
+runtime.stop(); // idempotent, restartable; disconnects, cancels, clears registry
 runtime.destroy(); // terminal; clears consent and releases the document binding
 
 getRuntime(); // the runtime bound to the current document, if any
 ```
 
-`bootstrap()` returns one runtime per browser `document`. Repeated calls with the same resolved configuration return the same object. `destroy()` releases the binding so a later call creates a fresh runtime. Without a DOM (SSR or Node), each call returns an isolated runtime that reports `{ started: false, reason: "no_document" }`.
+`bootstrap()` returns one runtime per browser `document`. Repeated calls with the same resolved configuration return the same object. `destroy()` releases the binding so a later call creates a fresh runtime. Without a DOM (SSR or Node), each call returns an isolated runtime that reports `{ started: false, reason: "no_document" }`. `runtime.discoverTarget(target)` returns `null` unless the runtime is started and the target or a bounded ancestor chain yields a permitted candidate; concurrent lookups for the same target share one operation and the same frozen record.
 
 ### Configuration
 
@@ -98,11 +101,11 @@ interface CueviaConfig {
 }
 ```
 
-Only the keys above are accepted. API keys, backend URLs, catalog settings, identity options and customer markup hooks are intentionally absent from D04.
+Only the keys above are accepted. API keys, backend URLs, catalog settings, identity options and customer markup hooks are intentionally absent from D05.
 
 ## Internal component boundaries
 
-D04 implements the privacy policy, DOM scanner, structural candidate selection and grouping, structural context extractor and live element registry behind these interfaces. Mutation handler stays a contract only until D05; none are exported as functional runtime components yet.
+D05 implements all six Module 01 DOM Discovery components and wires them into the runtime. Component implementations stay internal; `CueviaRuntime` exposes only the lifecycle API plus `discoverTarget()` for on-demand discovery.
 
 | Component                       | File                                                                                                                                                                                                                                                                         | Boundary                                                                                                                                                                                                                                                                                                                   |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -110,10 +113,10 @@ D04 implements the privacy policy, DOM scanner, structural candidate selection a
 | Candidate Selector and Grouping | [src/discovery/candidate-selector.ts](src/discovery/candidate-selector.ts), [src/discovery/structural-candidate-selector.ts](src/discovery/structural-candidate-selector.ts), [src/discovery/structural-candidate-grouper.ts](src/discovery/structural-candidate-grouper.ts) | `StructuralCandidateSelector(policy).select(elements)` returns frozen evidence-backed structural candidates without business semantics; `StructuralCandidateGrouper.group(candidates)` attaches the nearest selected `content_region` parent and keeps actionable descendants separate                                     |
 | Structural Context Extractor    | [src/discovery/context-extractor.ts](src/discovery/context-extractor.ts), [src/discovery/structural-context-extractor.ts](src/discovery/structural-context-extractor.ts)                                                                                                     | `SafeStructuralContextExtractor.extract(request)` consults policy and returns frozen `{ candidateKind, tagName, referenceHint }`; allowlisted scopes only (`id`, `href`, `data-testid`); unsafe or ambiguous hints become `unknown`, missing attributes yield `null`                                                       |
 | Live Element Registry           | [src/discovery/registry.ts](src/discovery/registry.ts), [src/discovery/live-registry.ts](src/discovery/live-registry.ts)                                                                                                                                                     | `LiveDomRegistry`: `discover` registers or updates frozen records (revision bumps on context change), read-only `lookup`, `subscribe` with `onRegistered` / `onUpdated` / `onRemoved`, `resetPage`, `stop`; opaque runtime IDs, WeakMap node lookup, bounded `maxEntries` index, plus implementation-only `remove(target)` |
-| Mutation Handler and Lifecycle  | [src/discovery/mutation-handler.ts](src/discovery/mutation-handler.ts)                                                                                                                                                                                                       | `start(scope)` attaches once; `stop()` disconnects and cancels queued work                                                                                                                                                                                                                                                 |
+| Mutation Handler and Lifecycle  | [src/discovery/mutation-handler.ts](src/discovery/mutation-handler.ts), [src/discovery/dom-mutation-handler.ts](src/discovery/dom-mutation-handler.ts)                                                                                                                       | `DomMutationHandler`: `start(scope)` attaches one `MutationObserver`; coalesces added/removed/attribute changes into bounded pending sets; reconciles affected subtrees through `DiscoveryPipeline`; removes detached/excluded/non-candidate records; `stop()` disconnects, aborts scans and cancels queued work           |
 | Consent and Privacy Policy      | [src/policy/privacy-policy.ts](src/policy/privacy-policy.ts), [src/policy/exclusions.ts](src/policy/exclusions.ts)                                                                                                                                                           | `isCaptureAllowed()` and `evaluate(request)` — consent checked first, then exclusion-first node/subtree rejection (`excluded_element`) and extraction scope allowlisting (`disallowed_scope`); consulted before discovery, extraction, registration and observer handoff                                                   |
 
-D04 implements exclusion-first policy, the bounded scanner, candidate selection and grouping, safe context extraction and the live element registry. Mutation handling remains a contract only until D05. Internal implementations are not exported from the package entry point, so the public API and bundle surface are unchanged.
+D05 wires the pipeline and mutation handler into `CueviaRuntime`: `start()` attaches discovery and the observer, `stop()`/consent withdrawal tears everything down, and `discoverTarget()` performs on-demand discovery. Internal component implementations are not exported from the package entry point; the runtime class surface gains only `discoverTarget()`.
 
 ### D02 exclusion rules
 
@@ -142,6 +145,13 @@ D04 implements exclusion-first policy, the bounded scanner, candidate selection 
 - **Observers:** `subscribe(observer)` returns an unsubscribe function; duplicate subscriptions unsubscribe independently; observer exceptions are isolated.
 - **Teardown and bounds:** `resetPage(pageInstanceId)` clears only that page; `stop()` clears records and subscriptions after notifying `onRemoved`; the enumerable index is bounded by `maxEntries` (default `MAX_REGISTRY_ENTRIES = 5000`) and evicts the oldest entry with an `onRemoved` notification.
 
+### D05 mutation, on-demand and runtime behavior
+
+- **Runtime wiring:** on successful `start()`, a session is created with `pageInstanceId` = `page-N`. The mutation observer starts before the bounded initial scan of the document, so changes during the scan are queued and reconciled. `capture.active` is `true` only while `state === "started"` and a session is attached. Restarting after `stop()` creates a new page instance while the registry remains monotonic (`el_1`, `el_2`, ...).
+- **Teardown:** `stop()`, consent withdrawal (`denied` / `withdrawn` / `expired`) and `destroy()` disconnect the observer, abort queued/in-flight scans and stop the registry (records cleared, `onRemoved` notified).
+- **Mutation reconciliation:** observed attributes are `id`, `href`, `role`, `data-testid`, `hidden`, `inert`, `aria-hidden`, `contenteditable` and `data-cuevia-exclude`. Changes are coalesced per microtask with containment filtering (`coalesceRoots`); pending roots are bounded by `maxPendingRoots` (default 200) with `onOverflow(droppedRoots)`. Removed-but-connected nodes are treated as moves (no duplicate record; parent/version updated). Removed detached subtrees lose their records; new exclusions remove subtree records; removing an exclusion re-discovers the subtree; attributes that remove candidacy (for example non-navigable `href`) remove the record.
+- **On-demand discovery:** `runtime.discoverTarget(target)` returns `null` when not started, when consent is missing, when the target is disconnected or when the target is not a permitted candidate. If registered on the same page it returns the existing record; otherwise it inspects the target plus up to `DEFAULT_ON_DEMAND_ANCESTRY_DEPTH = 4` ancestors (no subtree scan) and registers eligible candidates along that chain. Concurrent lookups for the same target share one promise and resolve to the same frozen record.
+
 ## Known limitations
 
 - Open Shadow DOM is not auto-traversed by the scanner; passing a `ShadowRoot` as the scan root works, and policy/grouping ancestor checks cross the host boundary.
@@ -151,11 +161,14 @@ D04 implements exclusion-first policy, the bounded scanner, candidate selection 
 - Grouping parents are restricted to selected `content_region` candidates in the same call; interactive, custom-control and media candidates are never parents, and a region candidate outside the supplied list yields `parent: null`.
 - Reference-hint validation is conservative: `href` must be same-origin http(s) and is reduced to its pathname; paths or identifiers containing `@`, UUIDs or 7+ digit runs are treated as unsafe (possible false positives for numeric product IDs).
 - Only `data-testid` is allowlisted as a `data_attribute` hint; the extraction scope allowlist (`id`, `href`, `data-testid`) applies globally.
-- `SCAN_BATCH_SIZE` (100), scan limits and `MAX_REGISTRY_ENTRIES` (5000) are provisional until D06 benchmarks.
-- The D01 `LiveElementRegistry` interface has no per-node `remove`; `LiveDomRegistry.remove(target)` is an implementation method for D05 mutation reconciliation and needs a contract decision.
-- Detached nodes are not automatically pruned; `remove()`, `resetPage()` or `stop()` must be called by the lifecycle/mutation layer.
+- `SCAN_BATCH_SIZE` (100), scan limits, `MAX_REGISTRY_ENTRIES` (5000), `MAX_PENDING_MUTATION_ROOTS` (200), `DEFAULT_DISCOVERY_LIMITS` and `DEFAULT_ON_DEMAND_ANCESTRY_DEPTH` (4) are provisional until D06 benchmarks.
+- The D01 `LiveElementRegistry` interface has no per-node `remove`; `LiveDomRegistry.remove(target)` is an implementation method used by the D05 mutation handler and still needs a contract decision.
+- `pageInstanceId` is generated per runtime start (`page-1`, `page-2`, ...); there is no SPA route detection or public `resetPage()` trigger yet.
+- Mutation handling observes only the allowlisted attributes above and ignores `characterData`; text/value changes are not captured because discovery never reads them.
+- The mutation queue overflow callback (`onOverflow`) is internal and not surfaced through runtime status.
+- On-demand discovery inspects only the target and a bounded ancestor chain (4 levels by default); it does not scan the target's subtree.
+- The initial scan runs asynchronously in the background after `start()`; there is no public completion promise and `capture.active` reflects attachment, not scan completion.
 - `parentCandidateId` is stored as supplied and not validated against currently registered records.
-- Runtime discovery is not wired: scanner, selector, grouper, extractor and registry are internal components; `capture.active` stays `false` until D05+.
 
 ## Versioning
 
@@ -196,4 +209,4 @@ npm run test:browser  # builds, serves fixtures and runs Playwright smoke tests
 npm test              # unit + browser tests
 ```
 
-The browser smoke test loads the production IIFE in Chromium and proves that loading it creates no runtime and causes no network, observer, listener, storage or cookie activity. It then exercises default-disabled capture, consent gating, start/stop, withdrawal, destroy and re-bootstrap.
+The browser smoke test loads the production IIFE in Chromium and proves that loading it creates no runtime and causes no network, observer, listener, storage or cookie activity. It then exercises default-disabled capture, consent gating, start/stop, withdrawal, destroy and re-bootstrap; starting discovery constructs the expected `MutationObserver` sessions (2 across the two starts) while keeping network, listener, storage and cookie counters at zero.

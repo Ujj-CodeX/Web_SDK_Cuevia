@@ -294,7 +294,7 @@ test("capture stays inactive without consent and stops when consent is withdrawn
       enabled: true,
       consent: "granted",
       eligible: true,
-      active: false,
+      active: true,
     },
   });
   expect(flow.stopped).toEqual({
@@ -325,7 +325,7 @@ test("capture stays inactive without consent and stops when consent is withdrawn
   expect(flow.startAfterDestroy).toEqual({ started: false, reason: "destroyed" });
   expect(flow.replacementIsNew).toBe(true);
   expect(flow.replacementStatus.state).toBe("idle");
-  expect(flow.probe).toEqual(ZERO_PROBE);
+  expect(flow.probe).toEqual({ ...ZERO_PROBE, mutationObservers: 2 });
   expect(sideEffects.errors).toEqual([]);
   expect(sideEffects.requests).toEqual([]);
 });
