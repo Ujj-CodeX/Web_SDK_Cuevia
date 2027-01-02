@@ -17,6 +17,9 @@ All notable changes to the Cuevia Universal Web SDK are recorded here. The packa
 - `SafeStructuralContextExtractor` and extraction scope allowlist: policy-gated minimal context and reference hints (`id`, same-origin sanitized `href`, `data-testid`) with `validated` / `uncertain` / `unknown` fallback.
 - `ConsentPrivacyPolicy` adds `disallowed_scope` and `ALLOWED_EXTRACTION_SCOPES`; `parentElementOf` is exported from exclusions for shared shadow-host ancestor traversal.
 - Unit suite expanded from 110 to 170 tests across 11 files.
+- Module 01 / D04 live element registry.
+- `LiveDomRegistry` (`src/discovery/live-registry.ts`): opaque monotonic runtime IDs, frozen records without live DOM nodes, WeakMap node lookup, `discover` register/update with `presentationRevision` on context changes, page-instance replacement, `lookup`, `subscribe` / unsubscribe, `resetPage`, `stop`, bounded `maxEntries` with oldest-entry eviction, observer error isolation and implementation-level `remove(target)`.
+- Unit suite expanded from 170 to 191 tests across 12 files.
 
 ## [0.1.0] - 2027-01-02
 
