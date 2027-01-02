@@ -1,0 +1,68 @@
+{
+  "name": "@cuevia/web-sdk",
+  "version": "0.1.0",
+  "description": "Cuevia Universal Web SDK: a framework-independent, consent-gated browser runtime foundation for DOM discovery.",
+  "keywords": [
+    "cuevia",
+    "web-sdk",
+    "dom-discovery",
+    "privacy",
+    "consent"
+  ],
+  "license": "MIT",
+  "author": "Cuevia",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "main": "./dist/cuevia.cjs",
+  "module": "./dist/cuevia.js",
+  "types": "./dist/cuevia.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/cuevia.d.ts",
+        "default": "./dist/cuevia.js"
+      },
+      "require": {
+        "types": "./dist/cuevia.d.cts",
+        "default": "./dist/cuevia.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "unpkg": "./dist/cuevia.iife.min.js",
+  "jsdelivr": "./dist/cuevia.iife.min.js",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run test:unit && npm run test:browser",
+    "test:unit": "vitest run",
+    "test:browser": "npm run build && playwright test",
+    "verify": "npm run typecheck && npm run lint && npm run format:check && npm test",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.0.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.3.0",
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}
