@@ -1,12 +1,25 @@
 import { CAPTURE_CONSENT_SCOPE, type ConsentGate } from "./consent";
+import { isElementExcluded } from "./exclusions";
 
 /**
  * Stages at which downstream modules must consult the shared policy. Module 01
- * defines the boundary now; later phases add exclusion, subtree and URL rules.
+ * defines the boundary now; later phases add remaining exclusion, subtree and
+ * URL rules.
  */
 export type PolicyPhase = "discovery" | "extraction" | "registration" | "observer";
 
-export type PolicyReason = "allowed" | "consent_not_granted";
+export type PolicyReason =
+  "allowed" | "consent_not_granted" | "excluded_element" | "disallowed_scope";
+
+/**
+ * Attribute scopes extraction may read. Anything else fails closed so input
+ * values, arbitrary text and HTML cannot be requested by mistake.
+ */
+export const ALLOWED_EXTRACTION_SCOPES: ReadonlySet<string> = new Set([
+  "id",
+  "href",
+  "data-testid",
+]);
 
 export interface PolicyRequest {
   readonly phase: PolicyPhase;
@@ -35,11 +48,19 @@ const CONSENT_REQUIRED: PolicyDecision = Object.freeze({
   allowed: false,
   reason: "consent_not_granted",
 });
+const EXCLUDED: PolicyDecision = Object.freeze({
+  allowed: false,
+  reason: "excluded_element",
+});
+const DISALLOWED_SCOPE: PolicyDecision = Object.freeze({
+  allowed: false,
+  reason: "disallowed_scope",
+});
 
 /**
- * D01 fail-closed baseline: every phase is denied until capture consent is
- * explicitly granted for the configured scope. Sensitive-subtree, URL, form
- * value and exclusion policies are intentionally deferred to D02.
+ * Fail-closed policy: consent is checked first, then exclusion-first DOM rules
+ * and extraction scope allowlisting are applied before any phase-specific allow
+ * rule can run.
  */
 export class ConsentPrivacyPolicy implements PrivacyPolicy {
   private readonly gate: ConsentGate;
@@ -54,7 +75,19 @@ export class ConsentPrivacyPolicy implements PrivacyPolicy {
     return this.gate.isGranted(this.scope) ? ALLOWED : CONSENT_REQUIRED;
   }
 
-  evaluate(_request: PolicyRequest): PolicyDecision {
-    return this.isCaptureAllowed();
+  evaluate(request: PolicyRequest): PolicyDecision {
+    if (!this.gate.isGranted(this.scope)) {
+      return CONSENT_REQUIRED;
+    }
+    if (request.node !== undefined && isElementExcluded(request.node)) {
+      return EXCLUDED;
+    }
+    if (request.scope !== undefined) {
+      const normalizedScope = request.scope.trim().toLowerCase();
+      if (!ALLOWED_EXTRACTION_SCOPES.has(normalizedScope)) {
+        return DISALLOWED_SCOPE;
+      }
+    }
+    return ALLOWED;
   }
 }

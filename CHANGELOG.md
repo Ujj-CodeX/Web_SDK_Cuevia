@@ -2,6 +2,22 @@
 
 All notable changes to the Cuevia Universal Web SDK are recorded here. The package is pre-1.0; internal APIs may change between minor versions. The public event contract has its own versioning process.
 
+## [Unreleased]
+
+### Added
+
+- Module 01 / D02 consent, privacy policy and DOM scanner.
+- Exclusion-first `ConsentPrivacyPolicy`: consent is checked before DOM reads, then excluded elements and subtrees are rejected with a new `excluded_element` reason.
+- `src/policy/exclusions.ts`: excluded tags, form-value controls, `hidden` / `inert` / `aria-hidden` / `contenteditable` attributes and optional `data-cuevia-exclude` subtrees, with ancestor and open-shadow-host checks.
+- `BoundedDomScanner` (`src/discovery/dom-scanner.ts`): policy-linked, document-order, O(depth)-memory DFS; bounded batches (`SCAN_BATCH_SIZE = 100`); `maxElements` / `maxDepth` limits; `truncated` reporting; `AbortSignal` and consent-withdrawal cancellation; safe unsupported-root fallback.
+- Unit suite expanded from 41 to 110 tests across 8 files.
+- Module 01 / D03 candidate rules.
+- `StructuralCandidateSelector`: policy-linked, frozen evidence-backed selection for native interactive controls, media, semantic content regions and permitted ARIA roles; deduplicates elements and preserves input order.
+- `StructuralCandidateGrouper`: attaches each candidate to its nearest selected `content_region` ancestor, skipping non-candidate wrappers and crossing open shadow hosts without dropping actionable descendants.
+- `SafeStructuralContextExtractor` and extraction scope allowlist: policy-gated minimal context and reference hints (`id`, same-origin sanitized `href`, `data-testid`) with `validated` / `uncertain` / `unknown` fallback.
+- `ConsentPrivacyPolicy` adds `disallowed_scope` and `ALLOWED_EXTRACTION_SCOPES`; `parentElementOf` is exported from exclusions for shared shadow-host ancestor traversal.
+- Unit suite expanded from 110 to 170 tests across 11 files.
+
 ## [0.1.0] - 2027-01-02
 
 ### Added
